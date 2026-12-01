@@ -56,3 +56,36 @@ class TestRetrieval(Base):
         spans = list(sections(original))
         self.assertEqual([original[a:b] for a,b,_ in spans], ['中文。','ＡＢ设备校验。','第三句！'])
         self.assertIn('ab设备', str(spans[1][2]))
+
+    def test_partial_revision_reuses_only_unchanged_spans(self):
+        from cellarnote.clause_passages import extract
+        self.publish()
+        before = self.desk.catalog.read()
+        rebuilt = []
+        original = extract.rebuild
+        extract.rebuild = lambda document: (rebuilt.append(document['key']), original(document))[1]
+        self.addCleanup(setattr, extract, 'rebuild', original)
+        revised = dict(REGISTRY['records'][2], revision=2,
+                       body='换锁例外与交接条款（更新）。换锁需提交钥匙交接单，生效后通知共同承租人。')
+        self.desk.catalog.promote({'expected_epoch': 1, 'records': [revised]})
+        after = self.desk.catalog.read()
+        self.assertEqual(rebuilt, ['backup'])
+        self.assertEqual(after.index['paragraphs']['first'], before.index['paragraphs']['first'])
+        self.assertNotEqual(after.index['paragraphs']['backup'], before.index['paragraphs']['backup'])
+        for hit in retrieve(after, Request.parse(QUERY)):
+            for cut in hit.evidence:
+                self.assertEqual(hit.row['body'][cut['begin']:cut['end']],
+                                 after.rows[hit.key]['body'][cut['begin']:cut['end']])
+
+    def test_dictionary_change_invalidates_every_stored_span(self):  # TRAP-54
+        from cellarnote.clause_passages import extract
+        self.publish()
+        before = self.desk.catalog.read()
+        rebuilt = []
+        original = extract.rebuild
+        extract.rebuild = lambda document: (rebuilt.append(document['key']), original(document))[1]
+        self.addCleanup(setattr, extract, 'rebuild', original)
+        self.desk.catalog.promote({'expected_epoch': 1, 'policy': {'aliases': {QUERY['query']: '换锁', '钥匙': '换锁'}}})
+        after = self.desk.catalog.read()
+        self.assertCountEqual(rebuilt, list(before.index['paragraphs']))
+        self.assertCountEqual(after.index['paragraphs'], before.index['paragraphs'])

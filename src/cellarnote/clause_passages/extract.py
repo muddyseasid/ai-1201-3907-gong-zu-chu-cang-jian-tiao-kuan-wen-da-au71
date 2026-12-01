@@ -31,11 +31,28 @@ def sections(body):
         yield begin, end, dict(Counter(tokens(value)))
 
 
+def rebuild(document):
+    return {'sections': list(sections(document['body']))[:150],
+            'caption': sorted(set(tokens(document['title'])))}
+
+
 def build(rows, policy, previous, changed):
+    # A dictionary change invalidates every stored span: old offsets were computed
+    # against the prior tokenisation, so nothing may be reused (TRAP-54).
+    reuse = previous.get('paragraphs', {}) if previous else {}
+    if reuse and (previous.get('aliases') != policy.aliases
+                  or previous.get('limit') != policy.term_cap):
+        reuse = {}
+    touched = set(changed)
     paragraphs = {}
     for key, document in rows.items():
-        spans = list(sections(document['body']))[:150]
-        paragraphs[key] = {'sections': spans, 'caption': sorted(set(tokens(document['title'])))}
+        stale = reuse.get(key)
+        # An untouched clause keeps its original spans; a revised one is rebuilt
+        # from the new body so citations slice the current text.
+        if stale is not None and key not in touched:
+            paragraphs[key] = stale
+        else:
+            paragraphs[key] = rebuild(document)
     return {'paragraphs': paragraphs, 'aliases': policy.aliases, 'limit': policy.term_cap}
 
 
